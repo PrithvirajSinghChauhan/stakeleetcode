@@ -5,33 +5,21 @@ import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { ChallengeChart } from './ChallengeChart';
 import { Calendar, Target, TrendingUp, Clock } from 'lucide-react';
-
-interface Challenge {
-  id: string;
-  goal_type: 'daily' | 'weekly' | 'custom';
-  target_count: number;
-  stake_amount: number;
-  start_date: string;
-  end_date: string;
-  status: 'active' | 'completed' | 'failed';
-  current_progress: number;
-  progress_snapshots: Array<{
-    date: string;
-    questions_solved: number;
-  }>;
-}
+import type { ChallengeData } from '@/lib/stellar';
 
 interface ChallengeSidebarProps {
-  activeChallenges: Challenge[];
-  pastChallenges: Challenge[];
+  activeChallenges: ChallengeData[];
+  pastChallenges: ChallengeData[];
 }
 
 export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
   activeChallenges,
   pastChallenges
 }) => {
-  const formatTimeLeft = (endDate: string) => {
+  const formatTimeLeft = (endDate?: string) => {
+    if (!endDate) return 'Unknown';
     const end = new Date(endDate);
+    if (Number.isNaN(end.getTime())) return 'Unknown';
     const now = new Date();
     const diff = end.getTime() - now.getTime();
     
@@ -45,28 +33,50 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
   };
 
   const getProgressPercentage = (current: number, target: number) => {
+    if (!target || target <= 0) {
+      return 0;
+    }
     return Math.min((current / target) * 100, 100);
   };
 
-  const getStatusColor = (status: string) => {
+  const getStatusColor = (status: ChallengeData['status']) => {
     switch (status) {
       case 'active': return '#00FF7F';
       case 'completed': return '#28A745';
       case 'failed': return '#DC3545';
+      case 'cancelled': return '#FFA500';
       default: return '#AAAAAA';
     }
   };
 
-  const getStatusIcon = (status: string) => {
+  const getStatusIcon = (status: ChallengeData['status']) => {
     switch (status) {
       case 'active': return '🎯';
       case 'completed': return '✅';
       case 'failed': return '❌';
+      case 'cancelled': return '🛑';
       default: return '⏳';
     }
   };
 
-  const ChallengeCard: React.FC<{ challenge: Challenge; isActive: boolean }> = ({ challenge, isActive }) => (
+  const ChallengeCard: React.FC<{ challenge: ChallengeData; isActive: boolean }> = ({ challenge, isActive }) => {
+    const targetCount = challenge.targetCount || 0;
+    const currentProgress = challenge.currentProgress || 0;
+    const stakeAmountValue = Number(challenge.stakeAmount);
+    const stakeDisplay = Number.isFinite(stakeAmountValue)
+      ? stakeAmountValue.toFixed(2)
+      : (challenge.stakeAmount ?? '0');
+    const chartData = (challenge.progressSnapshots || []).map(snapshot => ({
+      date: snapshot.date,
+      questions_solved: snapshot.questionsSolved,
+    }));
+    const finalizedLabel = challenge.status === 'completed'
+      ? 'Completed on'
+      : challenge.status === 'failed'
+        ? 'Expired on'
+        : 'Finalized on';
+
+    return (
     <Card className="mb-4" style={{ 
       backgroundColor: '#1A1A1A', 
       border: `1px solid ${isActive ? '#00FF7F' : '#2A2A2A'}`,
@@ -83,7 +93,7 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
             gap: '8px'
           }}>
             <span>{getStatusIcon(challenge.status)}</span>
-            {challenge.goal_type.charAt(0).toUpperCase() + challenge.goal_type.slice(1)} Goal
+            {challenge.goalType.charAt(0).toUpperCase() + challenge.goalType.slice(1)} Goal
           </CardTitle>
           <Badge style={{ 
             backgroundColor: getStatusColor(challenge.status),
@@ -91,7 +101,7 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
             fontSize: '0.75rem',
             fontWeight: 500
           }}>
-            {challenge.status}
+            {challenge.status.charAt(0).toUpperCase() + challenge.status.slice(1)}
           </Badge>
         </div>
       </CardHeader>
@@ -99,18 +109,25 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
       <CardContent className="space-y-4">
         <div className="flex items-center gap-2 text-sm" style={{ color: '#AAAAAA' }}>
           <Target className="w-4 h-4" />
-          <span>Solve {challenge.target_count} questions</span>
+          <span>Solve {targetCount} questions</span>
         </div>
         
         <div className="flex items-center gap-2 text-sm" style={{ color: '#AAAAAA' }}>
           <Calendar className="w-4 h-4" />
-          <span>Stake: ₹{challenge.stake_amount}</span>
+          <span>Stake: {stakeDisplay} XLM</span>
         </div>
         
         {isActive && (
           <div className="flex items-center gap-2 text-sm" style={{ color: '#AAAAAA' }}>
             <Clock className="w-4 h-4" />
-            <span>{formatTimeLeft(challenge.end_date)}</span>
+            <span>{formatTimeLeft(challenge.endDate)}</span>
+          </div>
+        )}
+
+        {challenge.lastCheckedAt && (
+          <div className="flex items-center gap-2 text-sm" style={{ color: '#666666' }}>
+            <Clock className="w-4 h-4" />
+            <span>Last checked {new Date(challenge.lastCheckedAt).toLocaleString()}</span>
           </div>
         )}
         
@@ -118,20 +135,20 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
           <div className="flex justify-between text-sm">
             <span style={{ color: '#AAAAAA' }}>Progress</span>
             <span style={{ color: '#FFFFFF' }}>
-              {challenge.current_progress} / {challenge.target_count}
+              {currentProgress} / {targetCount}
             </span>
           </div>
           <Progress 
-            value={getProgressPercentage(challenge.current_progress, challenge.target_count)}
+            value={getProgressPercentage(currentProgress, targetCount)}
             className="h-2"
             style={{ backgroundColor: '#0D0D0D' }}
           />
         </div>
         
-        {challenge.progress_snapshots && challenge.progress_snapshots.length > 0 && (
+        {chartData.length > 0 && (
           <ChallengeChart 
-            data={challenge.progress_snapshots}
-            targetCount={challenge.target_count}
+            data={chartData}
+            targetCount={targetCount}
             title="📈 Your Progress"
           />
         )}
@@ -141,19 +158,25 @@ export const ChallengeSidebar: React.FC<ChallengeSidebarProps> = ({
             <div className="flex items-center gap-2 text-sm" style={{ color: '#AAAAAA' }}>
               <TrendingUp className="w-4 h-4" />
               <span>
-                Completed on {new Date(challenge.end_date).toLocaleDateString()}
+                {finalizedLabel} {new Date(challenge.endDate).toLocaleDateString()}
               </span>
             </div>
             {challenge.status === 'failed' && (
               <div className="text-sm mt-1" style={{ color: '#DC3545' }}>
-                Autopay charged: ₹{challenge.stake_amount}
+                Autopay charged: {stakeDisplay} XLM
+              </div>
+            )}
+            {challenge.status === 'cancelled' && (
+              <div className="text-sm mt-1" style={{ color: '#FFA500' }}>
+                Stake returned to your wallet
               </div>
             )}
           </div>
         )}
       </CardContent>
     </Card>
-  );
+    );
+  };
 
   return (
     <div className="w-full max-w-md">

@@ -5,9 +5,10 @@
  * Runs in the browser for each active challenge
  */
 
+import React from 'react';
 import { ChallengeData, getUserChallenges, updateChallengeStatus } from './stellar';
 import { trackUserProgress, verifyChallengeCompletion } from './leetcode-api';
-import { apiClient } from './api-client';
+import type { UserProgressSnapshot } from './leetcode-api';
 
 export interface ProgressUpdate {
   challengeId: string;
@@ -17,10 +18,12 @@ export interface ProgressUpdate {
   lastChecked: string;
   isCompleted: boolean;
   isExpired: boolean;
+  progressSnapshots: UserProgressSnapshot[];
+  status: ChallengeData['status'];
 }
 
 class ChallengeProgressMonitor {
-  private intervals: Map<string, NodeJS.Timeout> = new Map();
+  private intervals: Map<string, ReturnType<typeof setInterval>> = new Map();
   private updateCallbacks: Map<string, (update: ProgressUpdate) => void> = new Map();
   private readonly CHECK_INTERVAL = 5 * 60 * 1000; // Check every 5 minutes
 
@@ -31,6 +34,10 @@ class ChallengeProgressMonitor {
     challenge: ChallengeData,
     onUpdate?: (update: ProgressUpdate) => void
   ) {
+    if (onUpdate) {
+      this.updateCallbacks.set(challenge.id, onUpdate);
+    }
+
     // Don't monitor if already monitoring
     if (this.intervals.has(challenge.id)) {
       console.log(`Already monitoring challenge ${challenge.id}`);
@@ -38,11 +45,6 @@ class ChallengeProgressMonitor {
     }
 
     console.log(`Starting progress monitoring for challenge ${challenge.id}`);
-
-    // Store callback
-    if (onUpdate) {
-      this.updateCallbacks.set(challenge.id, onUpdate);
-    }
 
     // Check immediately
     this.checkProgress(challenge);
@@ -97,29 +99,22 @@ class ChallengeProgressMonitor {
       const endDate = new Date(challenge.endDate);
       const isExpired = now > endDate;
 
-      // Get current progress
-      const progress = await trackUserProgress(
+      // Get current progress snapshots
+      const progressSnapshots = await trackUserProgress(
         challenge.leetcodeUsername,
         new Date(challenge.startDate),
         isExpired ? endDate : now
       );
 
-      const currentProgress = progress.length > 0
-        ? progress[progress.length - 1].questionsSolved
+      let currentProgress = progressSnapshots.length > 0
+        ? progressSnapshots[progressSnapshots.length - 1].questionsSolved
         : 0;
 
-      const progressPercentage = (currentProgress / challenge.targetCount) * 100;
+      let isCompleted = false;
+      let status: ChallengeData['status'] = 'active';
+      let snapshotsForStorage: UserProgressSnapshot[] = progressSnapshots;
 
-      // Create update object
-      const update: ProgressUpdate = {
-        challengeId: challenge.id,
-        currentProgress,
-        targetProgress: challenge.targetCount,
-        progressPercentage,
-        lastChecked: now.toISOString(),
-        isCompleted: false,
-        isExpired,
-      };
+      const lastCheckedAt = now.toISOString();
 
       // If challenge has expired, verify completion
       if (isExpired) {
@@ -136,27 +131,61 @@ class ChallengeProgressMonitor {
           }
         );
 
-        update.isCompleted = verification.completed;
+        isCompleted = verification.completed;
+        status = verification.completed ? 'completed' : 'failed';
+        currentProgress = verification.currentProgress;
+        snapshotsForStorage = verification.progressSnapshots;
 
-        // Update status in storage
-        const newStatus = verification.completed ? 'completed' : 'failed';
-        updateChallengeStatus(challenge.id, newStatus, currentProgress);
+        updateChallengeStatus(challenge.id, status, currentProgress, {
+          progressSnapshots: snapshotsForStorage,
+          lastCheckedAt,
+        });
+
+        challenge.status = status;
+        challenge.currentProgress = currentProgress;
+        challenge.progressSnapshots = snapshotsForStorage;
+        challenge.lastCheckedAt = lastCheckedAt;
 
         console.log(
-          `Challenge ${challenge.id} ended: ${newStatus} (${currentProgress}/${challenge.targetCount})`
+          `Challenge ${challenge.id} ended: ${status} (${currentProgress}/${challenge.targetCount})`
         );
-
-        // Stop monitoring completed/failed challenge
-        this.stopMonitoring(challenge.id);
       } else {
-        // Update current progress in storage
-        updateChallengeStatus(challenge.id, 'active', currentProgress);
+        updateChallengeStatus(challenge.id, 'active', currentProgress, {
+          progressSnapshots: snapshotsForStorage,
+          lastCheckedAt,
+        });
+
+        challenge.currentProgress = currentProgress;
+        challenge.progressSnapshots = snapshotsForStorage;
+        challenge.lastCheckedAt = lastCheckedAt;
+        challenge.status = 'active';
       }
+
+      const progressPercentage = challenge.targetCount > 0
+        ? Math.min((currentProgress / challenge.targetCount) * 100, 100)
+        : 0;
+
+      const update: ProgressUpdate = {
+        challengeId: challenge.id,
+        currentProgress,
+        targetProgress: challenge.targetCount,
+        progressPercentage,
+        lastChecked: lastCheckedAt,
+        isCompleted,
+        isExpired,
+        progressSnapshots: snapshotsForStorage,
+        status,
+      };
 
       // Call callback if registered
       const callback = this.updateCallbacks.get(challenge.id);
       if (callback) {
         callback(update);
+      }
+
+      // Stop monitoring once challenge is no longer active
+      if (status !== 'active') {
+        this.stopMonitoring(challenge.id);
       }
 
       console.log(`Progress update:`, update);
@@ -186,14 +215,21 @@ export const progressMonitor = new ChallengeProgressMonitor();
 /**
  * Auto-start monitoring for all active challenges
  */
-export function startMonitoringAllChallenges(publicKey: string) {
+export function startMonitoringAllChallenges(
+  publicKey: string,
+  onUpdate?: (challengeId: string, update: ProgressUpdate) => void
+) {
   const challenges = getUserChallenges(publicKey);
   const activeChallenges = challenges.filter(c => c.status === 'active');
 
   console.log(`Starting monitoring for ${activeChallenges.length} active challenges`);
 
   activeChallenges.forEach(challenge => {
-    progressMonitor.startMonitoring(challenge);
+    progressMonitor.startMonitoring(challenge, update => {
+      if (onUpdate) {
+        onUpdate(challenge.id, update);
+      }
+    });
   });
 }
 
@@ -221,6 +257,3 @@ export function useChallengeProgressMonitor(challenge: ChallengeData | null) {
 
   return progressUpdate;
 }
-
-// Add React import at the top for the hook
-import React from 'react';

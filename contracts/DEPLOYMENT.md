@@ -9,10 +9,10 @@ Location: `target/wasm32-unknown-unknown/release/leetcode_challenge_contract.was
 ## What This Contract Does
 
 ### Simple Flow:
-1. **User creates challenge** → Sends XLM to contract
-2. **Contract holds XLM** → Until challenge end date
+1. **User creates challenge** → Sends XLM to stake vault account
+2. **Contract records challenge** → (State stored on-chain)
 3. **You verify completion** → Call `verify_challenge(id, true/false)`
-4. **Contract releases funds** → To user (if won) or platform (if failed)
+4. **Release funds manually** → Stake vault returns to user (if won) or platform (if failed)
 
 ---
 

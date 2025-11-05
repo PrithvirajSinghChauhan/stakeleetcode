@@ -22,6 +22,7 @@ import {
 } from 'stellar-sdk';
 import freighterApi from '@stellar/freighter-api';
 import { verifyChallengeCompletion } from './leetcode-api';
+import type { UserProgressSnapshot } from './leetcode-api';
 import { config } from './config';
 
 // Stellar network configuration
@@ -56,6 +57,11 @@ export const CHALLENGE_CONTRACT_ADDRESS = config.stellar.contractAddress ||
  */
 export const PLATFORM_FEE_ADDRESS = config.stellar.platformFeeAddress || 
   'GCB2Z3XA2OB4HFCZFUSZPXBT3PFCBT6NV5UTELE2DKCNOSV7K4VTIKVM';
+
+/**
+ * Stake vault address (temporary escrow for challenge stakes)
+ */
+export const STAKE_VAULT_ADDRESS = config.stellar.stakeVaultAddress || PLATFORM_FEE_ADDRESS;
 
 /**
  * XLM Asset (native Stellar asset)
@@ -109,21 +115,27 @@ export async function createChallengeTransaction(
     // Get the account
     const account = await server.loadAccount(publicKey);
     
-    // Convert XLM to stroops
-    const amountInStroops = xlmToStroops(stakeAmount);
-    
     // Build transaction to lock funds in smart contract
     // In a real implementation, this would interact with a deployed Stellar smart contract
     // For now, we'll create a payment to the contract address with a memo
+    let memoId = BigInt(Date.now());
+    const numericIdMatch = challengeId.match(/\d+/);
+    if (numericIdMatch) {
+      try {
+        memoId = BigInt(numericIdMatch[0]);
+      } catch (error) {
+        console.warn('Unable to convert challengeId to memo id, using timestamp fallback', error);
+      }
+    }
     
     const transaction = new TransactionBuilder(account, {
       fee: BASE_FEE,
       networkPassphrase: NETWORK_CONFIG.networkPassphrase,
     })
-      .addMemo(Memo.text(`CHALLENGE:${challengeId}`))
+      .addMemo(Memo.id(memoId.toString()))
       .addOperation(
         Operation.payment({
-          destination: CHALLENGE_CONTRACT_ADDRESS,
+          destination: STAKE_VAULT_ADDRESS,
           asset: XLM_ASSET,
           amount: stakeAmount, // Use string amount directly
         })
@@ -183,7 +195,7 @@ export async function getChallengeStatus(challengeId: string): Promise<{
     
     const transactions = await server
       .transactions()
-      .forAccount(CHALLENGE_CONTRACT_ADDRESS)
+  .forAccount(STAKE_VAULT_ADDRESS)
       .call();
     
     // Find transaction with our challenge ID
@@ -386,6 +398,8 @@ export interface ChallengeData {
   transactionHash?: string;
   currentProgress: number;
   createdAt: string;
+  progressSnapshots?: UserProgressSnapshot[];
+  lastCheckedAt?: string;
 }
 
 /**
@@ -428,7 +442,11 @@ export function getUserChallenges(publicKey: string): ChallengeData[] {
 export function updateChallengeStatus(
   challengeId: string,
   status: 'active' | 'completed' | 'failed' | 'cancelled',
-  currentProgress?: number
+  currentProgress?: number,
+  updates?: {
+    progressSnapshots?: UserProgressSnapshot[];
+    lastCheckedAt?: string;
+  }
 ): void {
   try {
     const challenges = getChallengesFromStorage();
@@ -438,6 +456,14 @@ export function updateChallengeStatus(
       challenges[challengeIndex].status = status;
       if (currentProgress !== undefined) {
         challenges[challengeIndex].currentProgress = currentProgress;
+      }
+      if (updates) {
+        if ('progressSnapshots' in updates) {
+          challenges[challengeIndex].progressSnapshots = updates.progressSnapshots;
+        }
+        if ('lastCheckedAt' in updates) {
+          challenges[challengeIndex].lastCheckedAt = updates.lastCheckedAt;
+        }
       }
       localStorage.setItem('leetcode_challenges', JSON.stringify(challenges));
     }

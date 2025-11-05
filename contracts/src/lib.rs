@@ -2,9 +2,9 @@
 // 
 // What this contract does:
 // 1. User deposits XLM to create a challenge
-// 2. Contract holds the XLM until challenge ends
+// 2. Stake vault account holds the XLM until challenge ends
 // 3. Admin (you) verifies if user completed challenge
-// 4. Contract releases XLM to user (if won) or platform (if lost)
+// 4. Admin releases XLM from vault to user (if won) or platform (if lost)
 
 #![no_std]
 use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Symbol, symbol_short};

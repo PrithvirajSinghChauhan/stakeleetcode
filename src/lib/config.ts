@@ -10,6 +10,7 @@ export const config = {
     network: (import.meta.env.VITE_STELLAR_NETWORK || 'testnet') as 'testnet' | 'mainnet',
     contractAddress: import.meta.env.VITE_CHALLENGE_CONTRACT_ADDRESS,
     platformFeeAddress: import.meta.env.VITE_PLATFORM_FEE_ADDRESS,
+    stakeVaultAddress: import.meta.env.VITE_STAKE_VAULT_ADDRESS,
     horizonUrl: import.meta.env.VITE_STELLAR_NETWORK === 'mainnet'
       ? 'https://horizon.stellar.org'
       : 'https://horizon-testnet.stellar.org',
@@ -68,6 +69,11 @@ export function validateConfig() {
   // Log warnings for missing optional config
   if (!config.stellar.contractAddress) {
     console.warn('⚠️ VITE_CHALLENGE_CONTRACT_ADDRESS not set - using default testnet address');
+  }
+
+  if (!config.stellar.stakeVaultAddress && config.stellar.platformFeeAddress) {
+    console.warn('⚠️ VITE_STAKE_VAULT_ADDRESS not set - using platform fee address as vault');
+    config.stellar.stakeVaultAddress = config.stellar.platformFeeAddress;
   }
 
   if (errors.length > 0) {

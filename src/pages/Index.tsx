@@ -1,118 +1,155 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { HeroSection } from '@/components/HeroSection';
 import { ChallengeForm } from '@/components/ChallengeForm';
 import { ChallengeSidebar } from '@/components/ChallengeSidebar';
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LogOut, User, Code2, Wallet, Sparkles } from 'lucide-react';
+import { LogOut, Code2, Wallet } from 'lucide-react';
 import { useFreighterWallet } from '@/hooks/useFreighterWallet';
 import { useToast } from '@/hooks/use-toast';
 import { startMonitoringAllChallenges, progressMonitor } from '@/lib/progress-monitor';
 import { getUserChallenges } from '@/lib/stellar';
+import type { ChallengeData } from '@/lib/stellar';
+import type { ProgressUpdate } from '@/lib/progress-monitor';
+
+interface ConnectedUser {
+  walletAddress: string;
+  leetcodeUsername?: string;
+}
 
 const Index = () => {
-  const [user, setUser] = useState<any>(null);
-  const [activeChallenges, setActiveChallenges] = useState([]);
-  const [pastChallenges, setPastChallenges] = useState([]);
-  const [isLoading, setIsLoading] = useState(false); // Changed to false to show immediately
+  const [connectedUser, setConnectedUser] = useState<ConnectedUser | null>(null);
+  const [activeChallenges, setActiveChallenges] = useState<ChallengeData[]>([]);
+  const [pastChallenges, setPastChallenges] = useState<ChallengeData[]>([]);
   const [showSignInDialog, setShowSignInDialog] = useState(false);
+  const [sessionInitialized, setSessionInitialized] = useState(false);
   const { toast } = useToast();
   
-  console.log('Index component rendered');
-  
-  const { 
-    isConnected: isWalletConnected, 
-    publicKey, 
-    isLoading: isWalletLoading, 
-    error: walletError,
+  const {
+    isConnected: isWalletConnected,
+    publicKey,
     balance,
-    connectWallet, 
+    connectWallet,
     disconnectWallet,
-    signTransaction
+    signTransaction,
   } = useFreighterWallet();
 
-  // Component mounted - no loading delay needed
-  useEffect(() => {
-    console.log('Index component mounted successfully');
-  }, []);
+  const loadChallenges = useCallback(() => {
+    if (!publicKey) {
+      setActiveChallenges([]);
+      setPastChallenges([]);
+      return;
+    }
+
+    const userChallenges = getUserChallenges(publicKey);
+    const toTimestamp = (value?: string) => {
+      if (!value) return 0;
+      const time = new Date(value).getTime();
+      return Number.isFinite(time) ? time : 0;
+    };
+
+    const active = userChallenges
+      .filter(challenge => challenge.status === 'active')
+      .sort((a, b) => toTimestamp(a.endDate) - toTimestamp(b.endDate));
+
+    const past = userChallenges
+      .filter(challenge => challenge.status !== 'active')
+      .sort((a, b) => toTimestamp(b.endDate) - toTimestamp(a.endDate));
+
+    setActiveChallenges(active);
+    setPastChallenges(past);
+  }, [publicKey]);
+
+  const handleChallengeUpdate = useCallback((challengeId: string, update: ProgressUpdate) => {
+    loadChallenges();
+
+    if (update.status === 'completed') {
+      toast({
+        title: 'Challenge completed 🎉',
+        description: `Challenge ${challengeId} met its goal.`,
+      });
+    } else if (update.status === 'failed') {
+      toast({
+        title: 'Challenge failed',
+        description: `Challenge ${challengeId} expired before hitting the target.`,
+        variant: 'destructive',
+      });
+    }
+  }, [loadChallenges, toast]);
+
+  const handleChallengeCreated = useCallback((challenge: ChallengeData) => {
+    loadChallenges();
+
+    setConnectedUser(prev => ({
+      walletAddress: challenge.publicKey,
+      leetcodeUsername: challenge.leetcodeUsername || prev?.leetcodeUsername,
+    }));
+
+    startMonitoringAllChallenges(challenge.publicKey, handleChallengeUpdate);
+  }, [loadChallenges, handleChallengeUpdate]);
 
   const handleGetStarted = () => {
     setShowSignInDialog(true);
   };
 
   const handleLogin = async () => {
-    console.log('Login clicked - connecting wallet...');
-    
     try {
       await connectWallet();
-      
-      // Wait a bit for publicKey to be set
-      setTimeout(() => {
-        if (publicKey) {
-          // Set user with real wallet address
-          setUser({
-            id: '1',
-            email: 'john.doe@example.com',
-            name: 'John Doe',
-            leetcode_username: 'john_codes',
-            wallet_address: publicKey
-          });
-
-          // Load real challenges from storage
-          const userChallenges = getUserChallenges(publicKey);
-          const active = userChallenges.filter(c => c.status === 'active');
-          const past = userChallenges.filter(c => c.status !== 'active');
-
-          setActiveChallenges(active as any);
-          setPastChallenges(past as any);
-
-          // Start monitoring active challenges
-          startMonitoringAllChallenges(publicKey);
-
-          toast({
-            title: "Wallet Connected",
-            description: `Connected to ${publicKey.slice(0, 8)}...${publicKey.slice(-8)}`,
-          });
-
-          setShowSignInDialog(false);
-        }
-      }, 500);
-      
     } catch (err: any) {
       console.error('Failed to connect wallet:', err);
       toast({
-        title: "Connection Failed",
-        description: err.message || "Failed to connect to Freighter wallet",
-        variant: "destructive",
+        title: 'Connection Failed',
+        description: err.message || 'Failed to connect to Freighter wallet',
+        variant: 'destructive',
       });
     }
   };
 
   const handleLogout = () => {
-    // Stop all progress monitoring
     progressMonitor.stopAll();
-    
     disconnectWallet();
-    setUser(null);
+    setConnectedUser(null);
     setActiveChallenges([]);
     setPastChallenges([]);
+    setSessionInitialized(false);
     toast({
-      title: "Disconnected",
-      description: "Wallet disconnected successfully",
+      title: 'Disconnected',
+      description: 'Wallet disconnected successfully',
     });
   };
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#0D0D0D' }}>
-        <div className="text-center">
-          <Code2 className="w-12 h-12 mx-auto mb-4 animate-pulse" style={{ color: '#00FF7F' }} />
-          <p style={{ color: '#AAAAAA', fontSize: '1rem' }}>Loading...</p>
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!isWalletConnected || !publicKey) {
+      progressMonitor.stopAll();
+      setConnectedUser(null);
+      setActiveChallenges([]);
+      setPastChallenges([]);
+      setSessionInitialized(false);
+      return;
+    }
+
+    loadChallenges();
+
+    const userChallenges = getUserChallenges(publicKey);
+    const derivedUsername = userChallenges[0]?.leetcodeUsername;
+
+    setConnectedUser(prev => ({
+      walletAddress: publicKey,
+      leetcodeUsername: derivedUsername || prev?.leetcodeUsername,
+    }));
+
+    startMonitoringAllChallenges(publicKey, handleChallengeUpdate);
+
+    if (!sessionInitialized) {
+      toast({
+        title: 'Wallet Connected',
+        description: `Connected to ${publicKey.slice(0, 8)}...${publicKey.slice(-8)}`,
+      });
+      setShowSignInDialog(false);
+      setSessionInitialized(true);
+    }
+  }, [isWalletConnected, publicKey, sessionInitialized, loadChallenges, handleChallengeUpdate, toast]);
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#0D0D0D' }}>
@@ -134,7 +171,7 @@ const Index = () => {
             </h1>
           </div>
           
-          {user ? (
+          {connectedUser ? (
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg" style={{ 
                 backgroundColor: 'rgba(0, 255, 127, 0.1)', 
@@ -192,16 +229,17 @@ const Index = () => {
           {/* Challenge Form */}
           <div className="xl:col-span-3">
             <ChallengeForm 
-              userLeetcodeId={user?.leetcode_username || 'your_username'} 
+              userLeetcodeId={connectedUser?.leetcodeUsername || 'your_username'} 
               onGetStarted={handleGetStarted}
-              isLoggedIn={!!user}
+              isLoggedIn={!!connectedUser}
               publicKey={publicKey}
               signTransaction={signTransaction}
+              onChallengeCreated={handleChallengeCreated}
             />
           </div>
           
           {/* Challenge Sidebar */}
-          {user && (
+          {connectedUser && (
             <div className="xl:col-span-1">
               <ChallengeSidebar 
                 activeChallenges={activeChallenges}

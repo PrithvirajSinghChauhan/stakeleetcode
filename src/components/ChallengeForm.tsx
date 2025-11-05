@@ -1,11 +1,12 @@
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Sparkles, Target, Clock, Wallet, User } from 'lucide-react';
 import { createChallengeTransaction, saveChallengeToStorage } from '@/lib/stellar';
+import type { ChallengeData } from '@/lib/stellar';
 import { getLeetCodeProfile } from '@/lib/leetcode-api';
 import { useToast } from '@/hooks/use-toast';
 
@@ -15,6 +16,7 @@ interface ChallengeFormProps {
   isLoggedIn: boolean;
   publicKey?: string | null;
   signTransaction?: (xdr: string) => Promise<string>;
+  onChallengeCreated?: (challenge: ChallengeData) => void;
 }
 
 export const ChallengeForm: React.FC<ChallengeFormProps> = ({ 
@@ -22,7 +24,8 @@ export const ChallengeForm: React.FC<ChallengeFormProps> = ({
   onGetStarted,
   isLoggedIn,
   publicKey,
-  signTransaction
+  signTransaction,
+  onChallengeCreated
 }) => {
   const [goalType, setGoalType] = useState<'daily' | 'weekly' | 'custom'>('daily');
   const [dailyQuestions, setDailyQuestions] = useState('1');
@@ -38,6 +41,11 @@ export const ChallengeForm: React.FC<ChallengeFormProps> = ({
   const [usernameVerified, setUsernameVerified] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
+
+  useEffect(() => {
+    setLeetcodeUsername(userLeetcodeId);
+    setUsernameVerified(false);
+  }, [userLeetcodeId]);
 
   const verifyLeetCodeUsername = async () => {
     if (!leetcodeUsername || leetcodeUsername === 'your_username') {
@@ -159,8 +167,7 @@ export const ChallengeForm: React.FC<ChallengeFormProps> = ({
 
       const txHash = await signTransaction(xdr);
 
-      // Save challenge data locally
-      saveChallengeToStorage({
+      const challengeData: ChallengeData = {
         id: challengeId,
         userId: publicKey,
         leetcodeUsername,
@@ -177,7 +184,16 @@ export const ChallengeForm: React.FC<ChallengeFormProps> = ({
         transactionHash: txHash,
         currentProgress: 0,
         createdAt: new Date().toISOString(),
-      });
+        progressSnapshots: [],
+        lastCheckedAt: new Date().toISOString(),
+      };
+
+      // Save challenge data locally
+      saveChallengeToStorage(challengeData);
+
+      if (onChallengeCreated) {
+        onChallengeCreated(challengeData);
+      }
 
       console.log('Challenge created successfully:', { txHash, challengeId });
 
@@ -187,16 +203,15 @@ export const ChallengeForm: React.FC<ChallengeFormProps> = ({
         duration: 5000,
       });
 
-      // Reset form
+      // Reset form inputs for convenience
       setStakeAmount('');
       setGoalType('daily');
       setDailyQuestions('1');
       setDailyDays('7');
-      
-      // Reload the page to show the new challenge
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      setWeeklyQuestions('15');
+      setWeeklyWeeks('1');
+      setCustomQuestions('');
+      setCustomDays('');
       
     } catch (error: any) {
       console.error('Error creating challenge:', error);
